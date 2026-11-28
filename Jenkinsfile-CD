@@ -4,18 +4,19 @@ pipeline {
 
     environment {
         DOCKER_IMAGE = 'saragherri/backend-app:latest'
-        DOCKER_CREDENTIALS = 'dockerhub-credentials'
         DOCKER_NETWORK = 'backend-network'
     }
 
     stages {
 
+        // 1. CHECKOUT
         stage('Checkout') {
             steps {
                 checkout scm
             }
         }
 
+        // 2. BUILD MAVEN
         stage('Build and Test Maven') {
             steps {
                 dir('backend/backend') {
@@ -27,6 +28,7 @@ pipeline {
             }
         }
 
+        // 3. DOCKER BUILD
         stage('Docker Build') {
             steps {
                 dir('backend/backend') {
@@ -38,6 +40,7 @@ pipeline {
             }
         }
 
+        // 4. DOCKER PUSH
         stage('Docker Push') {
             steps {
                 withCredentials([
@@ -52,13 +55,12 @@ pipeline {
                             -u "$DOCKERHUB_USER" --password-stdin
 
                         docker push $DOCKER_IMAGE
-
-                        docker logout
                     '''
                 }
             }
         }
 
+        // 5. DEPLOY MYSQL
         stage('Deploy MySQL') {
             steps {
                 sh '''
@@ -106,34 +108,50 @@ pipeline {
             }
         }
 
+        // 6. DEPLOY BACKEND
         stage('Deploy Backend') {
             steps {
-                sh '''
-                    docker rm -f backend-app 2>/dev/null || true
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKERHUB_USER',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )
+                ]) {
+                    sh '''
+                        echo "$DOCKERHUB_TOKEN" | docker login \
+                            -u "$DOCKERHUB_USER" --password-stdin
 
-                    docker pull $DOCKER_IMAGE
+                        docker rm -f backend-app 2>/dev/null || true
 
-                    docker run -d \
-                        --name backend-app \
-                        --network $DOCKER_NETWORK \
-                        -p 8084:8080 \
-                        -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/devops_db?createDatabaseIfNotExist=true" \
-                        -e SPRING_DATASOURCE_USERNAME=devops \
-                        -e SPRING_DATASOURCE_PASSWORD=devops123 \
-                        $DOCKER_IMAGE
-                '''
+                        docker pull $DOCKER_IMAGE
+
+                        docker run -d \
+                            --name backend-app \
+                            --network $DOCKER_NETWORK \
+                            -p 8084:8080 \
+                            -e SPRING_DATASOURCE_URL="jdbc:mysql://mysql:3306/devops_db?createDatabaseIfNotExist=true" \
+                            -e SPRING_DATASOURCE_USERNAME=devops \
+                            -e SPRING_DATASOURCE_PASSWORD=devops123 \
+                            $DOCKER_IMAGE
+
+                        docker logout
+                    '''
+                }
             }
         }
 
+        // 7. VERIFY DEPLOYMENT
         stage('Verify Deployment') {
             steps {
                 sh '''
                     echo "Waiting for backend startup..."
                     sleep 20
 
+                    echo "===== DOCKER CONTAINERS ====="
                     docker ps -a
 
-                    echo "Backend logs:"
+                    echo "===== BACKEND LOGS ====="
                     docker logs backend-app
 
                     if [ "$(docker inspect -f '{{.State.Running}}' backend-app)" != "true" ]; then
