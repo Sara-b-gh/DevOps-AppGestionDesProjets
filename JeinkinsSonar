@@ -1,0 +1,88 @@
+
+pipeline {
+    agent any
+
+    tools {
+        jdk 'JDK17'
+    }
+
+    stages {
+
+        // 1. Recuperation du code source
+        stage('GIT') {
+            steps {
+                checkout scm
+            }
+        }
+
+        // 2. Compilation du projet
+        stage('Build') {
+            steps {
+                dir('backend/backend') {
+                    sh '''
+                        chmod +x mvnw
+                        ./mvnw clean compile
+                    '''
+                }
+            }
+        }
+
+        // 3. Execution des tests unitaires
+        stage('Tests') {
+            steps {
+                dir('backend/backend') {
+                    sh './mvnw test'
+                }
+            }
+            post {
+                always {
+                    junit allowEmptyResults: true,
+                          testResults: 'backend/backend/target/surefire-reports/*.xml'
+                }
+            }
+        }
+
+        // 4. Analyse de la qualite du code
+        stage('SonarQube') {
+            steps {
+                dir('backend/backend') {
+                    withSonarQubeEnv('SonarQube-Local') {
+                        sh './mvnw sonar:sonar'
+                    }
+                }
+            }
+        }
+
+        // 5. Verification du Quality Gate
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    script {
+                        def qualityGate = waitForQualityGate()
+                        if (qualityGate.status != 'OK') {
+                            error "Quality Gate failed: ${qualityGate.status}"
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Generation du livrable
+        stage('Package') {
+            steps {
+                dir('backend/backend') {
+                    sh './mvnw package -DskipTests'
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Pipeline SonarQube termine avec succes !'
+        }
+        failure {
+            echo 'Pipeline echoue. Consultez les logs Jenkins.'
+        }
+    }
+}
