@@ -42,6 +42,8 @@ pipeline {
                 echo 'Deploiement de l application...'
                 sh 'docker compose up -d'
                 sh 'docker compose ps'
+                sh 'sleep 15'
+                sh 'docker logs --tail 50 devops-backend'
             }
         }
     }
